@@ -1,131 +1,76 @@
-// main.js — boot and the fixed-step loop. The canvas fills the window;
-// the arena is a fixed 960x540 field, letterboxed and scaled, so the game
-// looks the same at any window size. ?seed= picks the RNG seed (7 by
-// default); ?shot= stages a deterministic screenshot scene.
+// Wispkeeper — Ember Harvest: boot and the fixed-step loop.
+// The arena is always 960x540 internally and letterboxed onto the
+// page; the simulation advances in exact 1/60 s steps so the game
+// feels identical on every machine. Screenshot scenes freeze the
+// loop and paint one staged frame instead.
 
-import { ARENA_W, ARENA_H, FIXED_DT, COLORS } from './config.js';
-import { createRng } from './random.js';
+import { ARENA_WIDTH, ARENA_HEIGHT } from './config.js';
 import { createInput } from './input.js';
-import { createAudio } from './audio.js';
-import { createGame, updateGame, loadBest } from './game.js';
-import { drawBackground, drawShard, drawMote, drawPlayer, drawParticles } from './render.js';
-import { drawHud, drawTitle, drawWaveBanner, drawWaveClear, drawPaused, drawGameOver } from './hud.js';
-import { applyShot } from './shots.js';
+import { createSoundBank } from './audio.js';
+import { createGame, updateGame, renderGame, loadBestScore } from './game.js';
+import { shotFromUrl, applyShot } from './shots.js';
 
-const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
-const statusLine = document.getElementById('status');
+const STEP_SECONDS = 1 / 60;
+const MAX_STEPS_PER_FRAME = 5;
 
-const params = new URLSearchParams(window.location.search);
-const seed = Number(params.get('seed') || '7') || 7;
-
-const rng = createRng(seed);
-const input = createInput(canvas);
-const audio = createAudio();
-const game = createGame(rng, audio);
-loadBest(game);
-
-// A staged screenshot scene freezes play: no updates, just the frame.
-const staged = applyShot(game, params);
-
-// The arena transform: scale to fit, centred, with letterbox bars.
-let view = { scale: 1, offsetX: 0, offsetY: 0 };
-function resize() {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  const scale = Math.min(width / ARENA_W, height / ARENA_H);
-  view = {
-    scale: scale * dpr,
-    offsetX: (width - ARENA_W * scale) / 2 * dpr,
-    offsetY: (height - ARENA_H * scale) / 2 * dpr,
-  };
-}
-window.addEventListener('resize', resize);
-resize();
-
-/** Convert canvas CSS pixels to arena pixels. */
-function toArena(cssX, cssY) {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const scale = view.scale / dpr;
-  return {
-    x: (cssX - view.offsetX / dpr) / scale,
-    y: (cssY - view.offsetY / dpr) / scale,
-  };
+function fitCanvasToWindow(canvas) {
+  const scale = Math.min(
+    window.innerWidth / ARENA_WIDTH,
+    window.innerHeight / ARENA_HEIGHT,
+  );
+  const width = Math.floor(ARENA_WIDTH * scale);
+  const height = Math.floor(ARENA_HEIGHT * scale);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
 }
 
-function draw() {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#06040d';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.setTransform(view.scale, 0, 0, view.scale, view.offsetX, view.offsetY);
+function boot() {
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = ARENA_WIDTH;
+  canvas.height = ARENA_HEIGHT;
+  fitCanvasToWindow(canvas);
+  window.addEventListener('resize', () => fitCanvasToWindow(canvas));
 
-  drawBackground(ctx, game.stars, game.time);
-  for (const shard of game.shards) drawShard(ctx, shard, game.time);
-  for (const mote of game.motes) drawMote(ctx, mote);
-  drawParticles(ctx, game.particles);
-  if (game.state !== 'title') drawPlayer(ctx, game.player, game.time);
+  const state = createGame();
+  loadBestScore(state);
+  document.title = 'Wispkeeper — Ember Harvest';
+  const input = createInput(canvas);
+  const sounds = createSoundBank();
 
-  // Floating score popups.
-  for (const popup of game.popups) {
-    ctx.globalAlpha = Math.min(1, popup.life / 0.4);
-    ctx.font = 'bold 18px "Trebuchet MS", "Segoe UI", Verdana, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = popup.color;
-    ctx.fillText(popup.text, popup.x, popup.y);
+  // A click or keypress anywhere wakes the audio context.
+  window.addEventListener('pointerdown', () => sounds.unlock(), { passive: true });
+  window.addEventListener('keydown', () => sounds.unlock());
+
+  const shot = shotFromUrl(new URL(window.location.href));
+  if (shot) {
+    applyShot(state, shot);
+    renderGame(ctx, state);
+    document.title = `Wispkeeper — ${shot.name}`;
+    return;
   }
-  ctx.globalAlpha = 1;
 
-  if (game.state === 'playing' || game.state === 'paused') drawHud(ctx, game);
-  if (game.bannerTime > 0 && game.state === 'playing') {
-    drawWaveBanner(ctx, game.wave, Math.min(1, game.bannerTime));
-  }
-  if (game.clearTime > 0 && game.state === 'playing') {
-    drawWaveClear(ctx, game.wave - 1, game.clearBonus, Math.min(1, game.clearTime));
-  }
-  if (game.state === 'title') drawTitle(ctx, game.best, game.time);
-  if (game.state === 'paused') drawPaused(ctx);
-  if (game.state === 'over') drawGameOver(ctx, game, game.time);
-}
-
-function announce() {
-  if (!statusLine) return;
-  const text = game.state === 'playing'
-    ? `Score ${game.score}, wave ${game.wave}, ${game.lives} lives.`
-    : game.state === 'over'
-      ? `Game over. Final score ${game.score}.`
-      : 'Wispkeeper. Press Enter to play.';
-  if (statusLine.textContent !== text) statusLine.textContent = text;
-}
-
-let last = performance.now();
-let accumulator = 0;
-let announcedAt = 0;
-
-function frame(now) {
-  requestAnimationFrame(frame);
-  let elapsed = (now - last) / 1000;
-  last = now;
-  if (elapsed > 0.25) elapsed = 0.25; // a hiccup never fast-forwards the game
-
-  if (!staged) {
-    accumulator += elapsed;
-    while (accumulator >= FIXED_DT) {
-      updateGame(game, input, FIXED_DT, toArena);
-      input.endFrame();
-      accumulator -= FIXED_DT;
+  let lastTime = performance.now();
+  let accumulator = 0;
+  function frame(now) {
+    const elapsedMs = Math.min(250, now - lastTime);
+    lastTime = now;
+    accumulator += elapsedMs / 1000;
+    let steps = 0;
+    while (accumulator >= STEP_SECONDS && steps < MAX_STEPS_PER_FRAME) {
+      updateGame(state, input, sounds, STEP_SECONDS);
+      accumulator -= STEP_SECONDS;
+      steps += 1;
     }
-    // Edge presses that arrived between steps are consumed once per frame.
-    input.endFrame();
+    if (steps === MAX_STEPS_PER_FRAME) accumulator = 0;
+    renderGame(ctx, state);
+    window.requestAnimationFrame(frame);
   }
-  if (now - announcedAt > 1000) {
-    announcedAt = now;
-    announce();
-  }
-  draw();
+  window.requestAnimationFrame(frame);
 }
 
-requestAnimationFrame(frame);
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', boot);
+} else {
+  boot();
+}
