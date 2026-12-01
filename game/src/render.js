@@ -1,208 +1,257 @@
-// render.js — everything drawn on the canvas: the night sky, the star
-// embers, the gloom motes, the lantern wisp and its sparks. All art is
-// drawn in code; there are no image files.
+// Wispkeeper — Ember Harvest: every pixel of art, drawn in code.
+// A dark violet night, a glowing lantern wisp, golden star embers
+// and gloom motes with angry eyes. No images, no fonts from the
+// network — the canvas and the system font stack do all of it.
 
-import { ARENA_W, ARENA_H, COLORS } from './config.js';
+import { ARENA_WIDTH, ARENA_HEIGHT, PALETTE } from './config.js';
 
-/** A field of background stars, fixed per seed so the sky never flickers. */
-export function makeStarfield(rng, count) {
+export function createStarfield(rng, count) {
   const stars = [];
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count; i += 1) {
     stars.push({
-      x: rng.range(0, ARENA_W),
-      y: rng.range(0, ARENA_H),
-      radius: rng.range(0.6, 2.0),
-      twinkle: rng.range(0, Math.PI * 2),
-      speed: rng.range(0.4, 1.6),
+      x: rng() * ARENA_WIDTH,
+      y: rng() * ARENA_HEIGHT,
+      radius: 0.6 + rng() * 1.5,
+      twinkleSpeed: 0.6 + rng() * 2.2,
+      phase: rng() * Math.PI * 2,
+      warm: rng() < 0.25,
     });
   }
   return stars;
 }
 
-/** Paint the night: a violet gradient, twinkling stars, a soft vignette. */
-export function drawBackground(ctx, stars, time) {
-  const gradient = ctx.createLinearGradient(0, 0, 0, ARENA_H);
-  gradient.addColorStop(0, COLORS.nightTop);
-  gradient.addColorStop(1, COLORS.nightBottom);
+function drawNightSky(ctx, stars, time) {
+  const gradient = ctx.createLinearGradient(0, 0, 0, ARENA_HEIGHT);
+  gradient.addColorStop(0, PALETTE.skyTop);
+  gradient.addColorStop(0.55, PALETTE.skyMid);
+  gradient.addColorStop(1, PALETTE.skyBottom);
   ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
-  // A faint nebula glow, upper left, so the field is never flat black.
-  const nebula = ctx.createRadialGradient(200, 120, 10, 200, 120, 340);
-  nebula.addColorStop(0, 'rgba(120, 80, 200, 0.20)');
-  nebula.addColorStop(1, 'rgba(120, 80, 200, 0)');
-  ctx.fillStyle = nebula;
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  // Soft nebula blooms, fixed in place, barely moving.
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  const blooms = [
+    { x: 180, y: 120, r: 150, color: '#7b4dff' },
+    { x: 780, y: 400, r: 170, color: '#b14dff' },
+    { x: 500, y: 80, r: 120, color: '#4d7dff' },
+  ];
+  for (const bloom of blooms) {
+    const glow = ctx.createRadialGradient(
+      bloom.x, bloom.y, 0, bloom.x, bloom.y, bloom.r,
+    );
+    glow.addColorStop(0, bloom.color);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(bloom.x, bloom.y, bloom.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 
+  // Twinkling stars.
   for (const star of stars) {
-    const glow = 0.45 + 0.55 * Math.abs(Math.sin(time * star.speed + star.twinkle));
-    ctx.globalAlpha = glow;
-    ctx.fillStyle = '#e8e2ff';
+    const shimmer = 0.45 + 0.55 * Math.abs(Math.sin(time * star.twinkleSpeed + star.phase));
+    ctx.globalAlpha = shimmer;
+    ctx.fillStyle = star.warm ? '#ffe9c4' : PALETTE.starWhite;
     ctx.beginPath();
     ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-
-  // A thin ember-gold frame so the arena edge reads at a glance.
-  ctx.strokeStyle = 'rgba(255, 201, 77, 0.28)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(4, 4, ARENA_W - 8, ARENA_H - 8);
 }
 
-/** A star ember: a four-point sparkle with a warm pulsing halo. */
-export function drawShard(ctx, shard, time) {
-  const pulse = 0.75 + 0.25 * Math.sin(time * 3 + shard.pulsePhase);
-  const halo = ctx.createRadialGradient(shard.x, shard.y, 1, shard.x, shard.y, 26 * pulse);
-  halo.addColorStop(0, 'rgba(255, 201, 77, 0.55)');
-  halo.addColorStop(1, 'rgba(255, 201, 77, 0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath();
-  ctx.arc(shard.x, shard.y, 26 * pulse, 0, Math.PI * 2);
-  ctx.fill();
-
+function drawArenaFrame(ctx, time) {
   ctx.save();
-  ctx.translate(shard.x, shard.y);
-  ctx.rotate(Math.sin(time * 2 + shard.pulsePhase) * 0.3);
-  ctx.fillStyle = COLORS.emberHot;
+  ctx.strokeStyle = 'rgba(150, 110, 220, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(6, 6, ARENA_WIDTH - 12, ARENA_HEIGHT - 12);
+  ctx.strokeStyle = 'rgba(150, 110, 220, 0.12)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(10, 10, ARENA_WIDTH - 20, ARENA_HEIGHT - 20);
+  // Gentle vignette so the eye stays on the centre of the field.
+  const vignette = ctx.createRadialGradient(
+    ARENA_WIDTH / 2, ARENA_HEIGHT / 2, ARENA_HEIGHT * 0.42,
+    ARENA_WIDTH / 2, ARENA_HEIGHT / 2, ARENA_HEIGHT * 0.95,
+  );
+  vignette.addColorStop(0, 'rgba(8, 3, 16, 0)');
+  vignette.addColorStop(1, 'rgba(8, 3, 16, 0.42)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  ctx.restore();
+}
+
+export function drawShard(ctx, shard) {
+  const bob = Math.sin(shard.age * 2.4 + shard.phase) * 3;
+  const pulse = 1 + 0.12 * Math.sin(shard.age * 4 + shard.phase);
+  const x = shard.x;
+  const y = shard.y + bob;
   const r = shard.radius * pulse;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.sin(shard.age * shard.spin) * 0.35);
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 2.6);
+  glow.addColorStop(0, 'rgba(255, 201, 77, 0.55)');
+  glow.addColorStop(1, 'rgba(255, 201, 77, 0)');
+  ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.moveTo(0, -r * 1.5);
-  ctx.quadraticCurveTo(r * 0.35, -r * 0.35, r * 1.5, 0);
-  ctx.quadraticCurveTo(r * 0.35, r * 0.35, 0, r * 1.5);
-  ctx.quadraticCurveTo(-r * 0.35, r * 0.35, -r * 1.5, 0);
-  ctx.quadraticCurveTo(-r * 0.35, -r * 0.35, 0, -r * 1.5);
+  ctx.arc(0, 0, r * 2.6, 0, Math.PI * 2);
+  ctx.fill();
+  // Four-point star.
+  ctx.fillStyle = PALETTE.emberGold;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(r * 0.22, -r * 0.22, r, 0);
+  ctx.quadraticCurveTo(r * 0.22, r * 0.22, 0, r);
+  ctx.quadraticCurveTo(-r * 0.22, r * 0.22, -r, 0);
+  ctx.quadraticCurveTo(-r * 0.22, -r * 0.22, 0, -r);
+  ctx.fill();
+  ctx.fillStyle = PALETTE.emberCore;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.32, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
-
-  ctx.fillStyle = COLORS.ember;
-  ctx.beginPath();
-  ctx.arc(shard.x, shard.y, 3.2, 0, Math.PI * 2);
-  ctx.fill();
 }
 
-/** A gloom mote: a dark spiked blob with a cold teal core. Splitters carry
- *  a second inner ring so the player can tell them apart. */
-export function drawMote(ctx, mote) {
+function moteEyeColor(kind) {
+  if (kind === 'chaser') return PALETTE.moteEyeChaser;
+  if (kind === 'splitter') return PALETTE.moteEyeSplitter;
+  return PALETTE.moteEye;
+}
+
+export function drawMote(ctx, mote, time) {
+  const r = mote.radius;
+  const wobble = Math.sin(time * 3 + mote.seed * 9) * 0.08;
   ctx.save();
   ctx.translate(mote.x, mote.y);
-  ctx.rotate(mote.rot);
-  const spikes = mote.kind === 'small' ? 7 : 9;
-  const outer = mote.radius + 5;
-  const inner = mote.radius * 0.72;
+  const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.1);
+  glow.addColorStop(0, 'rgba(75, 42, 110, 0.5)');
+  glow.addColorStop(1, 'rgba(75, 42, 110, 0)');
+  ctx.fillStyle = glow;
   ctx.beginPath();
-  for (let i = 0; i < spikes * 2; i++) {
-    const radius = i % 2 === 0 ? outer : inner;
-    const angle = (i / (spikes * 2)) * Math.PI * 2;
-    const px = Math.cos(angle) * radius;
-    const py = Math.sin(angle) * radius;
+  ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+  ctx.fill();
+  // Lumpy gloom body.
+  ctx.fillStyle = PALETTE.moteBody;
+  ctx.strokeStyle = PALETTE.moteEdge;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= 10; i += 1) {
+    const angle = (i / 10) * Math.PI * 2;
+    const lump = 1 + wobble * Math.sin(angle * 3 + mote.seed * 6);
+    const px = Math.cos(angle) * r * lump;
+    const py = Math.sin(angle) * r * lump;
     if (i === 0) ctx.moveTo(px, py);
     else ctx.lineTo(px, py);
   }
   ctx.closePath();
-  ctx.fillStyle = mote.kind === 'chaser' ? '#123f4a' : COLORS.gloomDark;
   ctx.fill();
-  ctx.strokeStyle = COLORS.gloomSpike;
-  ctx.lineWidth = 1.6;
   ctx.stroke();
-  ctx.restore();
-
-  ctx.fillStyle = COLORS.gloom;
-  ctx.beginPath();
-  ctx.arc(mote.x, mote.y, mote.radius * 0.42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#d9fff8';
-  ctx.beginPath();
-  ctx.arc(mote.x - mote.radius * 0.14, mote.y - mote.radius * 0.14, mote.radius * 0.16, 0, Math.PI * 2);
-  ctx.fill();
-
+  // Angry eyes that track the wisp's direction.
+  const lookX = Math.cos(mote.angle) * r * 0.22;
+  const lookY = Math.sin(mote.angle) * r * 0.22;
+  const eyeColor = moteEyeColor(mote.kind);
+  const eyeOffsets = mote.kind === 'splitter'
+    ? [{ x: -r * 0.38, y: -r * 0.28 }, { x: r * 0.38, y: -r * 0.28 }, { x: 0, y: r * 0.3 }]
+    : [{ x: -r * 0.34, y: -r * 0.18 }, { x: r * 0.34, y: -r * 0.18 }];
+  for (const offset of eyeOffsets) {
+    ctx.fillStyle = eyeColor;
+    ctx.beginPath();
+    ctx.arc(offset.x + lookX, offset.y + lookY, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a0b2e';
+    ctx.beginPath();
+    ctx.arc(offset.x + lookX, offset.y + lookY, r * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Splitter cracks.
   if (mote.kind === 'splitter') {
-    ctx.strokeStyle = COLORS.gloom;
+    ctx.strokeStyle = 'rgba(199, 125, 255, 0.7)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(mote.x, mote.y, mote.radius * 0.68, 0, Math.PI * 2);
+    ctx.moveTo(-r * 0.5, r * 0.1);
+    ctx.lineTo(0, r * 0.45);
+    ctx.lineTo(r * 0.5, r * 0.05);
     ctx.stroke();
   }
-  if (mote.kind === 'chaser') {
-    // Chasers glare: two small eyes aimed at the wisp.
-    ctx.fillStyle = '#ff5d73';
-    ctx.beginPath();
-    ctx.arc(mote.x - 5, mote.y - 3, 1.8, 0, Math.PI * 2);
-    ctx.arc(mote.x + 5, mote.y - 3, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.restore();
 }
 
-/** The lantern wisp: a warm glowing flame in a little brass cage, with a
- *  fading ember trail. While invulnerable it blinks; while dashing it
- *  stretches along its dash direction. */
-export function drawPlayer(ctx, player, time) {
-  // Ember trail, oldest faintest.
-  for (let i = player.trail.length - 1; i >= 1; i--) {
-    const point = player.trail[i];
-    const fade = 1 - i / player.trail.length;
-    ctx.globalAlpha = fade * 0.35;
-    ctx.fillStyle = COLORS.ember;
+export function drawWisp(ctx, wisp, time) {
+  const blinking = wisp.invulnerableLeft > 0 && Math.floor(time * 14) % 2 === 0;
+  ctx.save();
+  // Golden trail.
+  for (let i = wisp.trail.length - 1; i >= 0; i -= 1) {
+    const dot = wisp.trail[i];
+    const fade = Math.max(0, dot.life / 0.35);
+    ctx.globalAlpha = fade * 0.45;
+    ctx.fillStyle = PALETTE.wispGlow;
     ctx.beginPath();
-    ctx.arc(point.x, point.y, player.radius * 0.55 * fade + 1, 0, Math.PI * 2);
+    ctx.arc(dot.x, dot.y, wisp.radius * 0.55 * fade + 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.globalAlpha = 1;
-
-  const blinking = player.invuln > 0 && Math.floor(time * 12) % 2 === 0;
-  if (blinking) ctx.globalAlpha = 0.35;
-
-  const halo = ctx.createRadialGradient(player.x, player.y, 2, player.x, player.y, 52);
-  halo.addColorStop(0, 'rgba(255, 179, 71, 0.55)');
-  halo.addColorStop(1, 'rgba(255, 179, 71, 0)');
-  ctx.fillStyle = halo;
+  ctx.globalAlpha = blinking ? 0.35 : 1;
+  const glowRadius = wisp.radius * (wisp.dashTimeLeft > 0 ? 5.2 : 4.1);
+  const glow = ctx.createRadialGradient(
+    wisp.x, wisp.y, 0, wisp.x, wisp.y, glowRadius,
+  );
+  glow.addColorStop(0, 'rgba(255, 215, 106, 0.55)');
+  glow.addColorStop(0.5, 'rgba(255, 140, 66, 0.18)');
+  glow.addColorStop(1, 'rgba(255, 140, 66, 0)');
+  ctx.fillStyle = glow;
   ctx.beginPath();
-  ctx.arc(player.x, player.y, 52, 0, Math.PI * 2);
+  ctx.arc(wisp.x, wisp.y, glowRadius, 0, Math.PI * 2);
   ctx.fill();
-
-  const stretch = player.dashTime > 0 ? 1.35 : 1;
-  const angle = Math.atan2(player.faceY, player.faceX);
-  ctx.save();
-  ctx.translate(player.x, player.y);
-  ctx.rotate(angle);
-  ctx.scale(stretch, 1 / Math.sqrt(stretch));
-
-  // Brass cage.
-  ctx.strokeStyle = '#8a6a2f';
-  ctx.lineWidth = 2.5;
+  // Lantern body: a warm flame teardrop.
+  const flicker = 1 + 0.06 * Math.sin(time * 9 + wisp.flicker);
+  ctx.translate(wisp.x, wisp.y);
+  ctx.rotate(wisp.facing + Math.PI / 2);
+  ctx.scale(flicker, 1 / flicker);
+  const body = ctx.createLinearGradient(0, -wisp.radius, 0, wisp.radius);
+  body.addColorStop(0, PALETTE.wispBody);
+  body.addColorStop(0.6, PALETTE.wispGlow);
+  body.addColorStop(1, PALETTE.wispFlame);
+  ctx.fillStyle = body;
   ctx.beginPath();
-  ctx.arc(0, 0, player.radius, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-player.radius, 0);
-  ctx.lineTo(player.radius, 0);
-  ctx.moveTo(0, -player.radius);
-  ctx.lineTo(0, player.radius);
-  ctx.stroke();
-
-  // The flame inside, flickering.
-  const flicker = 1 + Math.sin(time * 11) * 0.08 + Math.sin(time * 23) * 0.05;
-  const flame = ctx.createRadialGradient(0, 0, 1, 0, 0, player.radius * 0.8 * flicker);
-  flame.addColorStop(0, COLORS.wispCore);
-  flame.addColorStop(0.6, COLORS.wispGlow);
-  flame.addColorStop(1, 'rgba(255, 120, 40, 0.15)');
-  ctx.fillStyle = flame;
-  ctx.beginPath();
-  ctx.arc(0, 0, player.radius * 0.8 * flicker, 0, Math.PI * 2);
+  ctx.moveTo(0, -wisp.radius * 1.25);
+  ctx.quadraticCurveTo(wisp.radius * 0.95, -wisp.radius * 0.1, wisp.radius * 0.62, wisp.radius * 0.55);
+  ctx.quadraticCurveTo(0, wisp.radius * 1.05, -wisp.radius * 0.62, wisp.radius * 0.55);
+  ctx.quadraticCurveTo(-wisp.radius * 0.95, -wisp.radius * 0.1, 0, -wisp.radius * 1.25);
   ctx.fill();
+  // Lantern cap and happy face.
+  ctx.fillStyle = '#7a4a1f';
+  ctx.fillRect(-wisp.radius * 0.42, -wisp.radius * 1.32, wisp.radius * 0.84, wisp.radius * 0.3);
+  ctx.fillStyle = '#241533';
+  ctx.beginPath();
+  ctx.arc(-wisp.radius * 0.28, -wisp.radius * 0.1, 1.8, 0, Math.PI * 2);
+  ctx.arc(wisp.radius * 0.28, -wisp.radius * 0.1, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#241533';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, wisp.radius * 0.12, wisp.radius * 0.26, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
   ctx.restore();
   ctx.globalAlpha = 1;
 }
 
-/** Sparks from pickups, smashes and hits; each fades with its life. */
 export function drawParticles(ctx, particles) {
-  for (const particle of particles) {
-    const fade = Math.max(0, particle.life / particle.maxLife);
+  for (const p of particles) {
+    const fade = Math.max(0, p.life / p.maxLife);
     ctx.globalAlpha = fade;
-    ctx.fillStyle = particle.color;
+    ctx.fillStyle = p.color;
     ctx.beginPath();
-    ctx.arc(particle.x, particle.y, particle.size * fade + 0.5, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, p.size * fade + 0.5, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+}
+
+export function drawWorld(ctx, state, time) {
+  drawNightSky(ctx, state.stars, time);
+  for (const shard of state.shards) drawShard(ctx, shard);
+  for (const mote of state.motes) drawMote(ctx, mote, time);
+  drawParticles(ctx, state.particles);
+  drawWisp(ctx, state.wisp, time);
+  drawArenaFrame(ctx, time);
 }
