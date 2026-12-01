@@ -1,154 +1,178 @@
-// hud.js — the heads-up display and the screens around play: the title,
-// the wave banner, the pause card and the game-over card. The HUD keeps
-// the arcade contract visible at all times: score across the top, lives in
-// a corner, the wave number in the other corner.
+// Wispkeeper — Ember Harvest: the HUD and the big screens.
+// Score top centre, lives top left, wave top right, combo and dash
+// meters along the bottom. Title, pause and game-over are full
+// overlays drawn on the same canvas so every screenshot is one
+// honest frame of the game.
 
-import { ARENA_W, ARENA_H, COLORS, COMBO_WINDOW_SECONDS, DASH_COOLDOWN_SECONDS, WAVE_SECONDS } from './config.js';
+import { ARENA_WIDTH, ARENA_HEIGHT, PALETTE, LIVES, COMBO, DASH, WAVE } from './config.js';
 
-const FONT = '"Trebuchet MS", "Segoe UI", Verdana, sans-serif';
-
-function centerText(ctx, text, y, size, color, bold) {
-  ctx.font = `${bold ? 'bold ' : ''}${size}px ${FONT}`;
+function centerText(ctx, text, x, y, font, color) {
+  ctx.font = font;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
-  ctx.fillText(text, ARENA_W / 2, y);
+  ctx.fillText(text, x, y);
 }
 
-function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = COLORS.panel;
-  ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = 'rgba(255, 201, 77, 0.45)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(x, y, w, h);
-}
-
-/** The in-play HUD: score top centre, lives top left, wave top right,
- *  combo and dash meters along the bottom. */
-export function drawHud(ctx, state) {
-  // Score, big, top centre.
-  ctx.font = `bold 34px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = COLORS.text;
-  ctx.fillText(`SCORE ${state.score}`, ARENA_W / 2, 12);
-  ctx.font = `14px ${FONT}`;
-  ctx.fillStyle = COLORS.textDim;
-  ctx.fillText(`BEST ${state.best}`, ARENA_W / 2, 50);
-
-  // Lives, top left: little lantern flames, one per life.
+function leftText(ctx, text, x, y, font, color) {
+  ctx.font = font;
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `bold 15px ${FONT}`;
-  ctx.fillStyle = COLORS.text;
-  ctx.fillText('LIVES', 16, 16);
-  for (let i = 0; i < state.lives; i++) {
-    const x = 24 + i * 30;
-    const y = 48;
-    ctx.fillStyle = COLORS.ember;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function rightText(ctx, text, x, y, font, color) {
+  ctx.font = font;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function drawPanel(ctx, x, y, width, height) {
+  ctx.fillStyle = PALETTE.panelFill;
+  ctx.strokeStyle = PALETTE.panelEdge;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 14);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawLanternIcon(ctx, x, y, radius, lit) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (lit) {
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius * 2);
+    glow.addColorStop(0, 'rgba(255, 215, 106, 0.6)');
+    glow.addColorStop(1, 'rgba(255, 215, 106, 0)');
+    ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(x, y, 9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = COLORS.emberHot;
-    ctx.beginPath();
-    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius * 2, 0, Math.PI * 2);
     ctx.fill();
   }
-  ctx.font = `13px ${FONT}`;
-  ctx.fillStyle = COLORS.textDim;
-  ctx.fillText(`CREDITS ${state.lives}`, 16, 66);
+  ctx.fillStyle = lit ? PALETTE.wispGlow : '#3d2b57';
+  ctx.beginPath();
+  ctx.moveTo(0, -radius);
+  ctx.quadraticCurveTo(radius * 0.9, 0, 0, radius);
+  ctx.quadraticCurveTo(-radius * 0.9, 0, 0, -radius);
+  ctx.fill();
+  ctx.fillStyle = lit ? '#241533' : '#241533';
+  ctx.beginPath();
+  ctx.arc(-radius * 0.28, -radius * 0.1, 1.4, 0, Math.PI * 2);
+  ctx.arc(radius * 0.28, -radius * 0.1, 1.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
 
-  // Wave, top right.
-  ctx.textAlign = 'right';
-  ctx.font = `bold 22px ${FONT}`;
-  ctx.fillStyle = COLORS.text;
-  ctx.fillText(`WAVE ${state.wave}`, ARENA_W - 16, 14);
-  const waveProgress = state.waveTime / WAVE_SECONDS;
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.fillRect(ARENA_W - 156, 46, 140, 6);
-  ctx.fillStyle = COLORS.ember;
-  ctx.fillRect(ARENA_W - 156, 46, 140 * Math.min(1, waveProgress), 6);
-
-  // Combo meter, bottom left: only while a combo is alive.
-  if (state.combo > 1) {
-    ctx.textAlign = 'left';
-    ctx.font = `bold 18px ${FONT}`;
-    ctx.fillStyle = COLORS.ember;
-    ctx.fillText(`COMBO x${state.combo}`, 16, ARENA_H - 46);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-    ctx.fillRect(16, ARENA_H - 24, 140, 6);
-    ctx.fillStyle = COLORS.ember;
-    ctx.fillRect(16, ARENA_H - 24, 140 * (state.comboTimer / COMBO_WINDOW_SECONDS), 6);
+function drawMeter(ctx, x, y, width, fraction, label, color) {
+  ctx.fillStyle = 'rgba(10, 4, 22, 0.72)';
+  ctx.strokeStyle = 'rgba(185, 168, 216, 0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, 14, 7);
+  ctx.fill();
+  ctx.stroke();
+  const clamped = Math.max(0, Math.min(1, fraction));
+  if (clamped > 0) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x + 2, y + 2, (width - 4) * clamped, 10, 5);
+    ctx.fill();
   }
-
-  // Dash readiness, bottom right.
-  ctx.textAlign = 'right';
-  const dashReady = state.dashCooldown <= 0;
-  ctx.font = `bold 15px ${FONT}`;
-  ctx.fillStyle = dashReady ? COLORS.ember : COLORS.textDim;
-  ctx.fillText(dashReady ? 'DASH READY — SPACE / CLICK' : 'DASH…', ARENA_W - 16, ARENA_H - 46);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-  ctx.fillRect(ARENA_W - 156, ARENA_H - 24, 140, 6);
-  ctx.fillStyle = dashReady ? COLORS.ember : '#7a6f9e';
-  const dashFill = dashReady ? 1 : 1 - state.dashCooldown / DASH_COOLDOWN_SECONDS;
-  ctx.fillRect(ARENA_W - 156, ARENA_H - 24, 140 * dashFill, 6);
+  leftText(ctx, label, x, y - 12, 'bold 12px system-ui, sans-serif', PALETTE.hudDim);
 }
 
-/** The title screen: name, the one rule, the controls, start prompt. */
-export function drawTitle(ctx, best, time) {
-  ctx.fillStyle = 'rgba(8, 5, 20, 0.45)';
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-  centerText(ctx, 'WISPKEEPER', 130, 64, COLORS.ember, true);
-  centerText(ctx, '— EMBER HARVEST —', 178, 22, COLORS.textDim, false);
-  centerText(ctx, 'Gather the star embers. Dodge the gloom motes.', 232, 20, COLORS.text, false);
-  centerText(ctx, 'Dash THROUGH a mote to smash it — +50, but mistime it and it costs a life.', 262, 18, COLORS.textDim, false);
+export function drawHud(ctx, state) {
+  const wisp = state.wisp;
+  // Top bar: lives left, score centre, wave right.
+  leftText(ctx, 'LIVES', 22, 26, 'bold 13px system-ui, sans-serif', PALETTE.hudDim);
+  for (let i = 0; i < LIVES.max; i += 1) {
+    drawLanternIcon(ctx, 82 + i * 26, 26, 9, i < state.lives);
+  }
+  centerText(ctx, 'SCORE', ARENA_WIDTH / 2, 18, 'bold 13px system-ui, sans-serif', PALETTE.hudDim);
+  centerText(ctx, String(state.score), ARENA_WIDTH / 2, 44, 'bold 30px system-ui, sans-serif', PALETTE.hudText);
+  rightText(ctx, `WAVE ${state.waveDirector.wave}`, ARENA_WIDTH - 22, 26, 'bold 18px system-ui, sans-serif', PALETTE.hudText);
+  const secondsLeft = Math.max(0, Math.ceil(state.waveDirector.timeLeft));
+  rightText(ctx, `${secondsLeft}s`, ARENA_WIDTH - 22, 48, '13px system-ui, sans-serif', PALETTE.hudDim);
 
-  panel(ctx, ARENA_W / 2 - 250, 300, 500, 108);
-  centerText(ctx, 'MOVE  —  WASD / ARROWS or hold the MOUSE', 326, 17, COLORS.text, false);
-  centerText(ctx, 'DASH  —  SPACE or CLICK', 356, 17, COLORS.text, false);
-  centerText(ctx, 'PAUSE  P      MUTE  M      RESTART  R', 386, 17, COLORS.textDim, false);
+  // Bottom: combo meter left, dash meter right.
+  const comboFraction = state.comboTimerLeft / COMBO.windowSeconds;
+  const comboLabel = state.comboMultiplier > 1
+    ? `COMBO x${state.comboMultiplier}`
+    : 'COMBO';
+  drawMeter(ctx, 22, ARENA_HEIGHT - 30, 170, comboFraction, comboLabel, PALETTE.emberGold);
+  const dashReady = wisp.dashCooldownLeft <= 0;
+  const dashFraction = dashReady ? 1 : 1 - wisp.dashCooldownLeft / DASH.cooldownSeconds;
+  const dashLabel = dashReady ? 'DASH READY — SPACE / CLICK' : 'DASH RECHARGING';
+  drawMeter(
+    ctx, ARENA_WIDTH - 192, ARENA_HEIGHT - 30, 170,
+    dashFraction, dashLabel, dashReady ? '#7dffb0' : PALETTE.hudDim,
+  );
 
-  const blink = Math.floor(time * 2) % 2 === 0;
-  if (blink) centerText(ctx, 'PRESS ENTER OR CLICK TO PLAY', 452, 22, COLORS.emberHot, true);
-  if (best > 0) centerText(ctx, `BEST SCORE ${best}`, 492, 16, COLORS.textDim, false);
+  // Small hint line while the first wave is young.
+  if (state.waveDirector.wave === 1 && state.elapsed < 6 && state.mode === 'playing') {
+    centerText(
+      ctx, 'Gather embers — dash through motes to smash them!',
+      ARENA_WIDTH / 2, ARENA_HEIGHT - 58,
+      '14px system-ui, sans-serif', PALETTE.hudDim,
+    );
+  }
 }
 
-/** The wave banner, shown briefly as a new wave begins. */
-export function drawWaveBanner(ctx, wave, alpha) {
-  ctx.globalAlpha = alpha;
-  centerText(ctx, `WAVE ${wave}`, ARENA_H / 2 - 40, 52, COLORS.ember, true);
-  centerText(ctx, wave === 1 ? 'The night wakes up…' : 'Faster. Hungrier. Brighter embers.', ARENA_H / 2 + 8, 19, COLORS.text, false);
+export function drawTitleScreen(ctx, state, time) {
+  ctx.fillStyle = 'rgba(10, 4, 22, 0.45)';
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  drawPanel(ctx, ARENA_WIDTH / 2 - 300, 92, 600, 356);
+  const bob = Math.sin(time * 2) * 4;
+  centerText(ctx, 'WISPKEEPER', ARENA_WIDTH / 2, 150 + bob, 'bold 52px system-ui, sans-serif', PALETTE.wispGlow);
+  centerText(ctx, '— EMBER HARVEST —', ARENA_WIDTH / 2, 192, 'bold 16px system-ui, sans-serif', PALETTE.emberGold);
+  centerText(ctx, 'A little lantern wisp in a dark violet night.', ARENA_WIDTH / 2, 232, '16px system-ui, sans-serif', PALETTE.hudText);
+  centerText(ctx, 'Gather star embers. Dodge the gloom motes.', ARENA_WIDTH / 2, 258, '16px system-ui, sans-serif', PALETTE.hudText);
+  centerText(ctx, 'Dash THROUGH a mote to smash it: +50.', ARENA_WIDTH / 2, 284, 'bold 16px system-ui, sans-serif', PALETTE.hudGold);
+  centerText(ctx, 'Touch one without dashing and you lose a life.', ARENA_WIDTH / 2, 310, '16px system-ui, sans-serif', PALETTE.hudText);
+  centerText(ctx, 'WASD / arrows or mouse to move  •  SPACE / click to dash', ARENA_WIDTH / 2, 352, '14px system-ui, sans-serif', PALETTE.hudDim);
+  centerText(ctx, 'P pause  •  R restart  •  M mute', ARENA_WIDTH / 2, 376, '14px system-ui, sans-serif', PALETTE.hudDim);
+  const blink = Math.floor(time * 1.6) % 2 === 0;
+  if (blink) {
+    centerText(ctx, 'PRESS ENTER OR CLICK TO PLAY', ARENA_WIDTH / 2, 420, 'bold 18px system-ui, sans-serif', PALETTE.hudText);
+  }
+  if (state.best > 0) {
+    centerText(ctx, `BEST SCORE ${state.best}`, ARENA_WIDTH / 2, 470, 'bold 14px system-ui, sans-serif', PALETTE.hudDim);
+  }
+}
+
+export function drawPauseScreen(ctx, state) {
+  ctx.fillStyle = 'rgba(10, 4, 22, 0.6)';
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  drawPanel(ctx, ARENA_WIDTH / 2 - 220, ARENA_HEIGHT / 2 - 90, 440, 180);
+  centerText(ctx, 'PAUSED', ARENA_WIDTH / 2, ARENA_HEIGHT / 2 - 40, 'bold 40px system-ui, sans-serif', PALETTE.hudText);
+  centerText(ctx, `SCORE ${state.score}   •   WAVE ${state.waveDirector.wave}`, ARENA_WIDTH / 2, ARENA_HEIGHT / 2 + 6, '16px system-ui, sans-serif', PALETTE.hudDim);
+  centerText(ctx, 'P to resume  •  R to restart', ARENA_WIDTH / 2, ARENA_HEIGHT / 2 + 44, '15px system-ui, sans-serif', PALETTE.hudText);
+}
+
+export function drawGameOverScreen(ctx, state) {
+  ctx.fillStyle = 'rgba(10, 4, 22, 0.55)';
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  drawPanel(ctx, ARENA_WIDTH / 2 - 280, 96, 560, 348);
+  centerText(ctx, 'THE LIGHT FADES', ARENA_WIDTH / 2, 152, 'bold 44px system-ui, sans-serif', PALETTE.hudDanger);
+  centerText(ctx, 'GAME OVER', ARENA_WIDTH / 2, 190, 'bold 18px system-ui, sans-serif', PALETTE.hudDim);
+  centerText(ctx, 'FINAL SCORE', ARENA_WIDTH / 2, 232, 'bold 14px system-ui, sans-serif', PALETTE.hudDim);
+  centerText(ctx, String(state.score), ARENA_WIDTH / 2, 272, 'bold 46px system-ui, sans-serif', PALETTE.hudGold);
+  centerText(ctx, `WAVE REACHED ${state.waveDirector.wave}`, ARENA_WIDTH / 2, 316, '18px system-ui, sans-serif', PALETTE.hudText);
+  centerText(ctx, `EMBERS GATHERED ${state.embersGathered}   •   MOTES SMASHED ${state.motesSmashed}`, ARENA_WIDTH / 2, 344, '15px system-ui, sans-serif', PALETTE.hudDim);
+  const bestLine = state.score >= state.best && state.score > 0
+    ? `NEW BEST! ${state.best}`
+    : `BEST ${state.best}`;
+  centerText(ctx, bestLine, ARENA_WIDTH / 2, 372, 'bold 16px system-ui, sans-serif', PALETTE.emberGold);
+  centerText(ctx, 'PRESS R OR ENTER TO PLAY AGAIN', ARENA_WIDTH / 2, 412, 'bold 16px system-ui, sans-serif', PALETTE.hudText);
+}
+
+export function drawFlash(ctx, alpha, color) {
+  if (alpha <= 0) return;
+  ctx.fillStyle = color;
+  ctx.globalAlpha = Math.max(0, Math.min(0.5, alpha));
+  ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
   ctx.globalAlpha = 1;
-}
-
-/** A floating score popup is drawn by the game, not the HUD; this is the
- *  small "wave cleared" bonus line. */
-export function drawWaveClear(ctx, wave, bonus, alpha) {
-  ctx.globalAlpha = alpha;
-  centerText(ctx, `WAVE ${wave} CLEARED  +${bonus}`, 120, 26, COLORS.emberHot, true);
-  ctx.globalAlpha = 1;
-}
-
-/** The pause card. */
-export function drawPaused(ctx) {
-  ctx.fillStyle = 'rgba(8, 5, 20, 0.6)';
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-  panel(ctx, ARENA_W / 2 - 220, ARENA_H / 2 - 80, 440, 160);
-  centerText(ctx, 'PAUSED', ARENA_H / 2 - 36, 40, COLORS.text, true);
-  centerText(ctx, 'Press P to keep playing, or R to restart', ARENA_H / 2 + 18, 18, COLORS.textDim, false);
-}
-
-/** Game over: the final score front and centre, with the wave reached and
- *  the best score, and the instant-restart prompt. */
-export function drawGameOver(ctx, state, time) {
-  ctx.fillStyle = 'rgba(8, 5, 20, 0.62)';
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-  panel(ctx, ARENA_W / 2 - 260, 110, 520, 300);
-  centerText(ctx, 'GAME OVER', 168, 46, COLORS.danger, true);
-  centerText(ctx, 'The gloom takes the last ember…', 212, 18, COLORS.textDim, false);
-  centerText(ctx, `FINAL SCORE  ${state.score}`, 268, 34, COLORS.emberHot, true);
-  centerText(ctx, `WAVE REACHED  ${state.wave}      EMBERS  ${state.embers}`, 312, 18, COLORS.text, false);
-  centerText(ctx, `BEST SCORE  ${state.best}`, 342, 18, COLORS.textDim, false);
-  const blink = Math.floor(time * 2) % 2 === 0;
-  if (blink) centerText(ctx, 'PRESS R OR CLICK TO PLAY AGAIN', 384, 20, COLORS.ember, true);
 }
