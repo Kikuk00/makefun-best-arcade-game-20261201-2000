@@ -1,83 +1,155 @@
-// input.js — keyboard and mouse, both steering the same wisp.
-// Keyboard: WASD or arrows to drift, Space or click to dash, Enter to start,
-// P to pause, R to restart, M to mute. Mouse: hold to steer toward the
-// cursor, click (or Space) to dash.
+// Wispkeeper — Ember Harvest: keyboard and mouse input.
+// Both devices steer the same wisp. Keyboard gives crisp arcade
+// movement; holding the mouse button drifts the wisp toward the
+// cursor, and a click fires a dash. Keys are read as a live set so
+// the game loop can poll them every fixed step.
+
+import { KEYS } from './config.js';
 
 export function createInput(canvas) {
-  const keys = new Set();
-  const pressed = new Set(); // edge-triggered: cleared once per frame
-  let mouseX = 0;
-  let mouseY = 0;
-  let mouseDown = false;
-  let mouseSeen = false;
+  const held = new Set();
+  const pressed = new Set();
+  const mouse = {
+    x: 0,
+    y: 0,
+    inside: false,
+    held: false,
+    clicked: false,
+  };
 
-  function keyName(event) {
-    return event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  function isDown(code) {
+    return held.has(code);
   }
 
-  window.addEventListener('keydown', (event) => {
-    const key = keyName(event);
-    if ([' ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+  function axisFor(negative, positive) {
+    let value = 0;
+    for (const code of negative) if (held.has(code)) value -= 1;
+    for (const code of positive) if (held.has(code)) value += 1;
+    return value;
+  }
+
+  function moveAxis() {
+    return {
+      x: axisFor(KEYS.left, KEYS.right),
+      y: axisFor(KEYS.up, KEYS.down),
+    };
+  }
+
+  function consumePressed(code) {
+    if (pressed.has(code)) {
+      pressed.delete(code);
+      return true;
+    }
+    return false;
+  }
+
+  function consumeDash() {
+    if (consumePressed('Space')) return true;
+    if (mouse.clicked) {
+      mouse.clicked = false;
+      return true;
+    }
+    return false;
+  }
+
+  function consumeStart() {
+    return consumePressed('Enter');
+  }
+
+  function consumePause() {
+    return consumePressed('KeyP');
+  }
+
+  function consumeRestart() {
+    return consumePressed('KeyR');
+  }
+
+  function consumeMute() {
+    return consumePressed('KeyM');
+  }
+
+  function clearPressed() {
+    pressed.clear();
+    mouse.clicked = false;
+  }
+
+  function canvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
+    };
+  }
+
+  function onKeyDown(event) {
+    if (event.repeat) return;
+    held.add(event.code);
+    pressed.add(event.code);
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) {
       event.preventDefault();
     }
-    if (!keys.has(key)) pressed.add(key);
-    keys.add(key);
-  });
-  window.addEventListener('keyup', (event) => {
-    keys.delete(keyName(event));
-  });
-  window.addEventListener('blur', () => {
-    keys.clear();
-    mouseDown = false;
-  });
+  }
 
-  canvas.addEventListener('pointermove', (event) => {
-    const rect = canvas.getBoundingClientRect();
-    mouseX = event.clientX - rect.left;
-    mouseY = event.clientY - rect.top;
-    mouseSeen = true;
-  });
-  canvas.addEventListener('pointerdown', (event) => {
-    const rect = canvas.getBoundingClientRect();
-    mouseX = event.clientX - rect.left;
-    mouseY = event.clientY - rect.top;
-    mouseSeen = true;
-    mouseDown = true;
-    pressed.add('__click');
-  });
-  window.addEventListener('pointerup', () => {
-    mouseDown = false;
-  });
-  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  function onKeyUp(event) {
+    held.delete(event.code);
+  }
+
+  function onBlur() {
+    held.clear();
+    mouse.held = false;
+  }
+
+  function onMouseMove(event) {
+    const point = canvasPoint(event);
+    mouse.x = point.x;
+    mouse.y = point.y;
+    mouse.inside = true;
+  }
+
+  function onMouseDown(event) {
+    const point = canvasPoint(event);
+    mouse.x = point.x;
+    mouse.y = point.y;
+    mouse.inside = true;
+    mouse.held = true;
+    mouse.clicked = true;
+    event.preventDefault();
+  }
+
+  function onMouseUp() {
+    mouse.held = false;
+  }
+
+  function onMouseLeave() {
+    mouse.inside = false;
+    mouse.held = false;
+  }
+
+  function onContextMenu(event) {
+    event.preventDefault();
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  canvas.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
+  canvas.addEventListener('mouseleave', onMouseLeave);
+  canvas.addEventListener('contextmenu', onContextMenu);
 
   return {
-    /** True while the named key is held. */
-    down(key) {
-      return keys.has(key);
-    },
-    /** True once, on the frame the named key (or '__click') went down. */
-    wasPressed(key) {
-      return pressed.has(key);
-    },
-    /** Forget this frame's edge presses; call at the end of each update. */
-    endFrame() {
-      pressed.clear();
-    },
-    /** -1/0/+1 steering from keys on one axis. */
-    axis(negative, positive) {
-      return (keys.has(positive) ? 1 : 0) - (keys.has(negative) ? 1 : 0);
-    },
-    /** True while the pointer button is held. */
-    get mouseHeld() {
-      return mouseDown;
-    },
-    /** True once the pointer has moved over the canvas at least once. */
-    get mouseSeen() {
-      return mouseSeen;
-    },
-    /** Pointer position in CSS pixels relative to the canvas. */
-    get mouse() {
-      return { x: mouseX, y: mouseY };
-    },
+    held,
+    mouse,
+    isDown,
+    moveAxis,
+    consumeDash,
+    consumeStart,
+    consumePause,
+    consumeRestart,
+    consumeMute,
+    clearPressed,
   };
 }
