@@ -1,134 +1,123 @@
-// shots.js — deterministic scenes for screenshots. A URL like
-// ?shot=play&seed=7 freezes the game into a staged, readable moment:
-// the same seed always builds the same field, so a screenshot taken
-// today matches the game a player opens tomorrow.
-//
-//   shot=start  the title screen
-//   shot=play   mid-wave play: score, lives, wave, combo, motes, embers
-//   shot=dash   the wisp mid-dash, smashing a mote
-//   shot=over   game over, with the final score shown
-//
-// Nothing here changes how the game plays; it only stages a state.
+// Wispkeeper — Ember Harvest: deterministic screenshot scenes.
+// ?shot=play | title | dash | gameover (with ?seed=) stages a fixed
+// moment of the real game so screenshots are reproducible renders
+// of the game's own code, never a mock-up.
 
-import { ARENA_W, ARENA_H } from './config.js';
-import { makeMote, makeShard } from './entities.js';
-import { startRun } from './game.js';
+import { makeRng } from './random.js';
+import { createMote, createShard, burstParticles } from './entities.js';
+import { PALETTE, DEFAULT_SHOT_SEED } from './config.js';
+import { resetRun } from './game.js';
 
-function placeMotes(game, specs) {
-  game.motes = specs.map(([kind, x, y, speed]) => makeMote(kind, x, y, speed, game.rng));
+export const SHOT_NAMES = ['play', 'title', 'dash', 'gameover'];
+
+export function shotFromUrl(url) {
+  const params = new URLSearchParams(url.search);
+  const shot = params.get('shot') || '';
+  if (!SHOT_NAMES.includes(shot)) return null;
+  const seedText = params.get('seed');
+  const seed = seedText === null ? DEFAULT_SHOT_SEED : parseInt(seedText, 10) || DEFAULT_SHOT_SEED;
+  return { name: shot, seed };
 }
 
-function placeShards(game, points) {
-  game.shards = points.map(([x, y]) => makeShard(x, y, game.rng));
+function stageField(state, seed) {
+  state.rng = makeRng(seed);
+  resetRun(state);
+  // A busy mid-wave field: embers scattered, motes closing in.
+  state.wisp.x = 470;
+  state.wisp.y = 290;
+  state.wisp.vx = 120;
+  state.wisp.vy = -40;
+  state.wisp.facing = -0.6;
+  state.motes = [];
+  const kinds = ['drifter', 'drifter', 'chaser', 'drifter', 'splitter', 'chaser', 'drifter'];
+  const spots = [
+    { x: 640, y: 200 }, { x: 300, y: 160 }, { x: 700, y: 360 },
+    { x: 210, y: 400 }, { x: 560, y: 120 }, { x: 820, y: 260 }, { x: 380, y: 430 },
+  ];
+  for (let i = 0; i < kinds.length; i += 1) {
+    const mote = createMote(kinds[i], state.rng, 2);
+    mote.x = spots[i].x;
+    mote.y = spots[i].y;
+    mote.angle = Math.atan2(state.wisp.y - mote.y, state.wisp.x - mote.x);
+    state.motes.push(mote);
+  }
+  state.shards = [];
+  const shardSpots = [
+    { x: 540, y: 240 }, { x: 380, y: 300 }, { x: 620, y: 330 },
+    { x: 250, y: 220 }, { x: 740, y: 180 }, { x: 460, y: 420 },
+  ];
+  for (const spot of shardSpots) {
+    const shard = createShard(state.rng, state.wisp);
+    shard.x = spot.x;
+    shard.y = spot.y;
+    shard.phase = 0.4;
+    state.shards.push(shard);
+  }
+  burstParticles(
+    state.particles, 540, 240, 10, state.rng,
+    [PALETTE.emberGold, '#ffffff'],
+    140,
+  );
 }
 
-/** Stage one of the named scenes on a fresh run. Returns true when a
- *  known shot was staged. */
-export function applyShot(game, params) {
-  const shot = params.get('shot');
-  if (!shot) return false;
-
-  if (shot === 'start') {
-    game.state = 'title';
-    game.best = 1240;
-    return true;
+export function applyShot(state, shot) {
+  const seed = shot.seed;
+  if (shot.name === 'title') {
+    state.mode = 'title';
+    state.best = 1240;
+    stageField(state, seed);
+    state.mode = 'title';
+    state.score = 0;
+    state.lives = 3;
+    return;
   }
-
-  startRun(game);
-
-  if (shot === 'play') {
-    game.score = 1250;
-    game.best = 2840;
-    game.lives = 2;
-    game.wave = 3;
-    game.waveTime = 17;
-    game.director.wave = 3;
-    game.director.waveTime = 17;
-    game.combo = 3;
-    game.comboTimer = 2.1;
-    game.embers = 42;
-    game.player.x = 430;
-    game.player.y = 300;
-    game.player.faceX = 0.7;
-    game.player.faceY = -0.7;
-    game.player.trail = [
-      { x: 400, y: 330 }, { x: 408, y: 322 }, { x: 416, y: 314 },
-      { x: 424, y: 306 }, { x: 430, y: 300 },
+  if (shot.name === 'gameover') {
+    stageField(state, seed);
+    state.mode = 'over';
+    state.score = 1240;
+    state.best = 1240;
+    state.lives = 0;
+    state.waveDirector.wave = 4;
+    state.embersGathered = 41;
+    state.motesSmashed = 18;
+    return;
+  }
+  if (shot.name === 'dash') {
+    stageField(state, seed);
+    state.mode = 'playing';
+    state.score = 860;
+    state.comboCount = 4;
+    state.comboMultiplier = 4;
+    state.comboTimerLeft = 2.1;
+    state.waveDirector.wave = 3;
+    state.waveDirector.timeLeft = 17;
+    state.embersGathered = 22;
+    state.motesSmashed = 9;
+    // The wisp mid-dash, aimed straight at the nearest mote.
+    const target = state.motes[2];
+    state.wisp.x = 600;
+    state.wisp.y = 330;
+    state.wisp.dashTimeLeft = 0.12;
+    state.wisp.dashCooldownLeft = 0.4;
+    state.wisp.facing = Math.atan2(target.y - 600, target.x - 330);
+    state.wisp.vx = Math.cos(state.wisp.facing) * 640;
+    state.wisp.vy = Math.sin(state.wisp.facing) * 640;
+    state.wisp.trail = [
+      { x: 540, y: 300, life: 0.3 },
+      { x: 560, y: 310, life: 0.28 },
+      { x: 580, y: 320, life: 0.24 },
     ];
-    placeMotes(game, [
-      ['drifter', 180, 150, 70],
-      ['chaser', 700, 180, 82],
-      ['drifter', 620, 420, 70],
-      ['splitter', 300, 430, 64],
-      ['drifter', 820, 330, 70],
-      ['chaser', 120, 380, 82],
-    ]);
-    placeShards(game, [
-      [520, 240], [560, 280], [350, 220], [680, 300],
-      [250, 300], [760, 420], [480, 420], [150, 240],
-    ]);
-    game.bannerTime = 0;
-    return true;
+    return;
   }
-
-  if (shot === 'dash') {
-    game.score = 980;
-    game.best = 2840;
-    game.lives = 3;
-    game.wave = 2;
-    game.waveTime = 9;
-    game.director.wave = 2;
-    game.director.waveTime = 9;
-    game.combo = 4;
-    game.comboTimer = 2.6;
-    game.embers = 31;
-    game.player.x = 470;
-    game.player.y = 290;
-    game.player.faceX = 1;
-    game.player.faceY = -0.15;
-    game.player.dashTime = 0.1;
-    game.player.dashCooldown = 0.8;
-    game.dashCooldown = 0.8;
-    game.player.dashDirX = 1;
-    game.player.dashDirY = -0.15;
-    game.player.trail = [
-      { x: 330, y: 312 }, { x: 360, y: 308 }, { x: 390, y: 303 },
-      { x: 420, y: 298 }, { x: 450, y: 293 }, { x: 470, y: 290 },
-    ];
-    placeMotes(game, [
-      ['drifter', 560, 270, 70],
-      ['chaser', 700, 150, 80],
-      ['drifter', 250, 180, 64],
-      ['splitter', 640, 430, 60],
-      ['drifter', 180, 430, 64],
-    ]);
-    placeShards(game, [
-      [600, 330], [380, 200], [720, 380], [300, 380], [520, 160],
-    ]);
-    game.popups.push({ x: 560, y: 240, text: '+50', life: 0.8, color: '#37e0c8' });
-    game.bannerTime = 0;
-    return true;
-  }
-
-  if (shot === 'over') {
-    game.score = 2840;
-    game.best = 2840;
-    game.lives = 0;
-    game.wave = 5;
-    game.waveTime = 24;
-    game.embers = 96;
-    game.motesSmashed = 21;
-    game.state = 'over';
-    game.player.x = ARENA_W / 2;
-    game.player.y = ARENA_H / 2 + 40;
-    placeMotes(game, [
-      ['drifter', 220, 160, 70],
-      ['chaser', 720, 200, 82],
-      ['drifter', 640, 420, 70],
-    ]);
-    placeShards(game, [[520, 240], [350, 300]]);
-    return true;
-  }
-
-  return false;
+  // Default: play — a lively mid-action moment in wave 2.
+  stageField(state, seed);
+  state.mode = 'playing';
+  state.score = 320;
+  state.comboCount = 3;
+  state.comboMultiplier = 3;
+  state.comboTimerLeft = 2.4;
+  state.waveDirector.wave = 2;
+  state.waveDirector.timeLeft = 21;
+  state.embersGathered = 11;
+  state.motesSmashed = 3;
 }
