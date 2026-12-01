@@ -1,62 +1,122 @@
-// config.js — every tunable number for Wispkeeper, in one place.
-// The arena is a fixed logical 960x540 field, letterboxed onto the canvas.
+// Wispkeeper — Ember Harvest: every tunable number in one place.
+// The arena is a fixed 960x540 night field; the page letterboxes it.
 
-// Arena and timing.
-export const ARENA_W = 960;
-export const ARENA_H = 540;
-export const FIXED_DT = 1 / 60;
+export const ARENA_WIDTH = 960;
+export const ARENA_HEIGHT = 540;
 
-// The wisp (player).
-export const PLAYER_RADIUS = 14;
-export const PLAYER_SPEED = 300; // px per second
-export const PLAYER_ACCEL = 2400; // px per second squared
-export const PLAYER_FRICTION = 6.5; // velocity damping per second
-export const START_LIVES = 3;
-export const HIT_INVULN_SECONDS = 2.0;
-
-// The dash: a short burst that smashes gloom motes. Risk pays: a dash-kill
-// is worth five times a shard, but a mistimed dash leaves you exposed.
-export const DASH_SPEED = 780;
-export const DASH_SECONDS = 0.16;
-export const DASH_COOLDOWN_SECONDS = 1.1;
-export const DASH_KILL_POINTS = 50;
-
-// Star embers (pickups). A shard is worth 10 points times the combo
-// multiplier; the combo grows with each shard gathered inside the window.
-export const SHARD_RADIUS = 9;
-export const SHARD_BASE_POINTS = 10;
-export const COMBO_WINDOW_SECONDS = 3.0;
-export const COMBO_MAX = 5;
-export const SHARDS_PER_WAVE = 10;
-
-// Gloom motes (hazards). Touching one costs a life.
-export const MOTE_RADIUS = 16;
-export const MOTE_SMALL_RADIUS = 10;
-export const MOTE_BASE_SPEED = 55;
-export const MOTE_SPEED_PER_WAVE = 9;
-export const MOTE_SPAWN_INTERVAL_START = 2.4; // seconds between spawns, wave 1
-export const MOTE_SPAWN_INTERVAL_MIN = 0.7;
-export const WAVE_SECONDS = 30; // a wave lasts this long, then the next begins
-export const WAVE_CLEAR_BONUS = 100; // times the wave number just cleared
-
-// Particles and presentation.
-export const PARTICLE_MAX = 320;
-export const TRAIL_MAX = 26;
-
-// Palette: deep violet night, warm ember gold, cold gloom teal.
-export const COLORS = {
-  nightTop: '#1b1038',
-  nightBottom: '#0b0716',
-  ember: '#ffc94d',
-  emberHot: '#ffedb0',
-  emberDim: '#b97f1e',
-  wispCore: '#fff6d8',
-  wispGlow: '#ffb347',
-  gloom: '#37e0c8',
-  gloomDark: '#0e5f58',
-  gloomSpike: '#7ff5e4',
-  text: '#f5edd8',
-  textDim: '#b8aed6',
-  danger: '#ff5d73',
-  panel: 'rgba(12, 8, 28, 0.72)',
+export const PLAYER = {
+  radius: 16,
+  accel: 2600,
+  maxSpeed: 300,
+  drag: 3.4,
+  mouseSteerAccel: 3000,
+  mouseSteerMax: 330,
+  startX: ARENA_WIDTH / 2,
+  startY: ARENA_HEIGHT / 2,
 };
+
+export const DASH = {
+  cooldownSeconds: 1.1,
+  burstSeconds: 0.18,
+  burstSpeed: 640,
+  smashPoints: 50,
+  trailLength: 14,
+};
+
+export const LIVES = {
+  start: 3,
+  max: 3,
+  invulnerableSeconds: 2.0,
+  knockbackSpeed: 420,
+};
+
+export const COMBO = {
+  windowSeconds: 3.0,
+  shardBasePoints: 10,
+  maxMultiplier: 5,
+};
+
+export const WAVE = {
+  lengthSeconds: 30,
+  clearBasePoints: 100,
+  firstSpawnInterval: 1.5,
+  minSpawnInterval: 0.42,
+  spawnSpeedUpPerWave: 0.12,
+  maxMotesAlive: 26,
+  chaserFromWave: 2,
+  splitterFromWave: 3,
+};
+
+export const SHARD = {
+  radius: 11,
+  targetOnField: 6,
+  respawnDelaySeconds: 0.6,
+  magnetRadius: 110,
+  magnetPull: 520,
+  bobAmplitude: 3,
+};
+
+export const MOTE = {
+  drifterRadius: 17,
+  drifterSpeedMin: 55,
+  drifterSpeedMax: 110,
+  chaserRadius: 18,
+  chaserSpeed: 128,
+  chaserTurnRate: 2.4,
+  splitterRadius: 22,
+  splitterSpeed: 78,
+  smallRadius: 11,
+  smallSpeed: 165,
+  spawnMargin: 36,
+  wobbleAmplitude: 34,
+  wobbleFrequency: 1.7,
+};
+
+export const PARTICLES = {
+  smashBurst: 22,
+  collectBurst: 10,
+  hitBurst: 26,
+  waveClearBurst: 40,
+  maxParticles: 320,
+  sparkLifeMin: 0.35,
+  sparkLifeMax: 0.9,
+};
+
+export const PALETTE = {
+  skyTop: '#1a0b33',
+  skyMid: '#2b1155',
+  skyBottom: '#12071f',
+  starWhite: '#f4efff',
+  emberGold: '#ffc94d',
+  emberCore: '#fff3c4',
+  emberOrange: '#ff9a3d',
+  wispBody: '#ffe9a8',
+  wispGlow: '#ffd76a',
+  wispFlame: '#ff8c42',
+  moteBody: '#241533',
+  moteEdge: '#4b2a6e',
+  moteEye: '#ff4d6d',
+  moteEyeChaser: '#ff2e4d',
+  moteEyeSplitter: '#c77dff',
+  hudText: '#f6efff',
+  hudDim: '#b9a8d8',
+  hudDanger: '#ff5d73',
+  hudGold: '#ffd76a',
+  panelFill: 'rgba(16, 6, 32, 0.82)',
+  panelEdge: '#6d4bb0',
+};
+
+export const KEYS = {
+  up: ['KeyW', 'ArrowUp'],
+  down: ['KeyS', 'ArrowDown'],
+  left: ['KeyA', 'ArrowLeft'],
+  right: ['KeyD', 'ArrowRight'],
+  dash: ['Space'],
+  start: ['Enter'],
+  pause: ['KeyP'],
+  restart: ['KeyR'],
+  mute: ['KeyM'],
+};
+
+export const STORAGE_BEST_KEY = 'wispkeeper-best-score';
+export const DEFAULT_SHOT_SEED = 7;
