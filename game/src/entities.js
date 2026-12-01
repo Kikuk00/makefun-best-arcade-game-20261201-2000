@@ -1,175 +1,248 @@
-// entities.js — the things that live in the arena: the wisp, gloom motes,
-// star embers and the sparks they leave behind. Each factory makes a plain
-// object; each update function moves one kind by one fixed step.
+// Wispkeeper — Ember Harvest: the things that move.
+// The wisp, the gloom motes, the star embers and the spark particles
+// are plain objects here; game.js owns the rules, this file owns the
+// shapes of things and how they travel across the night field.
 
 import {
-  ARENA_W, ARENA_H, PLAYER_RADIUS, PLAYER_SPEED, PLAYER_ACCEL,
-  PLAYER_FRICTION, DASH_SPEED, DASH_SECONDS, DASH_COOLDOWN_SECONDS,
-  MOTE_RADIUS, MOTE_SMALL_RADIUS, SHARD_RADIUS, TRAIL_MAX,
+  ARENA_WIDTH,
+  ARENA_HEIGHT,
+  PLAYER,
+  DASH,
+  LIVES,
+  MOTE,
+  SHARD,
+  PARTICLES,
 } from './config.js';
+import { range, randomAngle, randomEdgePoint, randomPointInArena } from './random.js';
 
-/** The lantern wisp the player steers. */
-export function makePlayer() {
+export function createWisp() {
   return {
-    x: ARENA_W / 2,
-    y: ARENA_H / 2 + 60,
+    x: PLAYER.startX,
+    y: PLAYER.startY,
     vx: 0,
     vy: 0,
-    radius: PLAYER_RADIUS,
-    faceX: 0,
-    faceY: -1,
-    dashTime: 0, // seconds of dash left
-    dashCooldown: 0,
-    dashDirX: 0,
-    dashDirY: -1,
-    invuln: 0, // seconds of post-hit protection left
-    trail: [], // past positions for the ember trail
+    radius: PLAYER.radius,
+    facing: -Math.PI / 2,
+    dashTimeLeft: 0,
+    dashCooldownLeft: 0,
+    invulnerableLeft: 0,
+    trail: [],
+    flicker: 0,
   };
 }
 
-/** A gloom mote. kind: 'drifter' (straight), 'chaser' (slowly homes in),
- *  'splitter' (bursts into two small motes when dash-smashed). */
-export function makeMote(kind, x, y, speed, rng) {
-  const angle = rng ? rng.range(0, Math.PI * 2) : 0;
-  return {
+export function resetWisp(wisp) {
+  wisp.x = PLAYER.startX;
+  wisp.y = PLAYER.startY;
+  wisp.vx = 0;
+  wisp.vy = 0;
+  wisp.facing = -Math.PI / 2;
+  wisp.dashTimeLeft = 0;
+  wisp.dashCooldownLeft = 0;
+  wisp.invulnerableLeft = 0;
+  wisp.trail = [];
+}
+
+export function createMote(kind, rng, wave) {
+  const edge = randomEdgePoint(rng, ARENA_WIDTH, ARENA_HEIGHT, MOTE.spawnMargin);
+  const angle = randomAngle(rng);
+  const base = {
     kind,
-    x,
-    y,
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
-    radius: kind === 'small' ? MOTE_SMALL_RADIUS : MOTE_RADIUS,
-    spin: rng ? rng.range(-2.4, 2.4) : 0,
-    rot: rng ? rng.range(0, Math.PI * 2) : 0,
-    wobble: rng ? rng.range(0, Math.PI * 2) : 0,
-    speed,
-    born: 0,
-  };
-}
-
-/** A star ember to gather. pulsePhase staggers the glow. */
-export function makeShard(x, y, rng) {
-  return {
-    x,
-    y,
-    radius: SHARD_RADIUS,
-    vx: rng ? rng.range(-14, 14) : 0,
-    vy: rng ? rng.range(-10, 10) : 0,
-    pulsePhase: rng ? rng.range(0, Math.PI * 2) : 0,
+    x: edge.x,
+    y: edge.y,
+    vx: 0,
+    vy: 0,
+    angle,
+    wobblePhase: rng() * Math.PI * 2,
+    wobbleSpeed: range(rng, 1.1, 2.3),
     age: 0,
+    seed: rng(),
   };
-}
-
-/** One spark of a burst: position, velocity, life, colour, size. */
-export function makeParticle(x, y, vx, vy, life, color, size) {
-  return { x, y, vx, vy, life, maxLife: life, color, size };
-}
-
-/** Move the wisp one step. steerX/steerY is the -1..1 wish direction;
- *  while dashing the wisp flies straight along its dash direction. */
-export function updatePlayer(player, steerX, steerY, dt) {
-  if (player.dashTime > 0) {
-    player.dashTime -= dt;
-    player.vx = player.dashDirX * DASH_SPEED;
-    player.vy = player.dashDirY * DASH_SPEED;
+  if (kind === 'chaser') {
+    base.radius = MOTE.chaserRadius;
+    base.speed = MOTE.chaserSpeed + wave * 6;
+  } else if (kind === 'splitter') {
+    base.radius = MOTE.splitterRadius;
+    base.speed = MOTE.splitterSpeed + wave * 4;
+  } else if (kind === 'small') {
+    base.radius = MOTE.smallRadius;
+    base.speed = MOTE.smallSpeed + wave * 5;
+    base.x = range(rng, 60, ARENA_WIDTH - 60);
+    base.y = range(rng, 60, ARENA_HEIGHT - 60);
   } else {
-    player.vx += steerX * PLAYER_ACCEL * dt;
-    player.vy += steerY * PLAYER_ACCEL * dt;
-    const damp = Math.max(0, 1 - PLAYER_FRICTION * dt);
-    player.vx *= damp;
-    player.vy *= damp;
-    const speed = Math.hypot(player.vx, player.vy);
-    if (speed > PLAYER_SPEED) {
-      player.vx = (player.vx / speed) * PLAYER_SPEED;
-      player.vy = (player.vy / speed) * PLAYER_SPEED;
-    }
+    base.kind = 'drifter';
+    base.radius = MOTE.drifterRadius;
+    base.speed = range(rng, MOTE.drifterSpeedMin, MOTE.drifterSpeedMax) + wave * 5;
   }
-  player.x += player.vx * dt;
-  player.y += player.vy * dt;
-  // The arena walls are soft: the wisp slides along them, never leaves.
-  if (player.x < player.radius) { player.x = player.radius; player.vx = Math.max(0, player.vx); }
-  if (player.x > ARENA_W - player.radius) { player.x = ARENA_W - player.radius; player.vx = Math.min(0, player.vx); }
-  if (player.y < player.radius) { player.y = player.radius; player.vy = Math.max(0, player.vy); }
-  if (player.y > ARENA_H - player.radius) { player.y = ARENA_H - player.radius; player.vy = Math.min(0, player.vy); }
-  const moving = Math.hypot(player.vx, player.vy);
-  if (moving > 20) {
-    player.faceX = player.vx / moving;
-    player.faceY = player.vy / moving;
-  }
-  if (player.dashCooldown > 0) player.dashCooldown -= dt;
-  if (player.invuln > 0) player.invuln -= dt;
-  player.trail.unshift({ x: player.x, y: player.y });
-  if (player.trail.length > TRAIL_MAX) player.trail.pop();
+  base.vx = Math.cos(angle) * base.speed;
+  base.vy = Math.sin(angle) * base.speed;
+  return base;
 }
 
-/** Start a dash in the wisp's facing direction (or the given one). */
-export function startDash(player, dirX, dirY) {
-  if (player.dashCooldown > 0 || player.dashTime > 0) return false;
-  const len = Math.hypot(dirX, dirY) || 1;
-  player.dashDirX = dirX / len;
-  player.dashDirY = dirY / len;
-  player.dashTime = DASH_SECONDS;
-  player.dashCooldown = DASH_COOLDOWN_SECONDS;
-  return true;
+export function splitMoteIntoSmalls(mote, rng) {
+  const children = [];
+  for (let i = 0; i < 2; i += 1) {
+    const angle = randomAngle(rng);
+    children.push({
+      kind: 'small',
+      x: mote.x + Math.cos(angle) * 14,
+      y: mote.y + Math.sin(angle) * 14,
+      vx: Math.cos(angle) * MOTE.smallSpeed,
+      vy: Math.sin(angle) * MOTE.smallSpeed,
+      angle,
+      radius: MOTE.smallRadius,
+      speed: MOTE.smallSpeed,
+      wobblePhase: rng() * Math.PI * 2,
+      wobbleSpeed: range(rng, 1.6, 2.6),
+      age: 0,
+      seed: rng(),
+    });
+  }
+  return children;
 }
 
-/** Move one mote one step. Chasers bend toward the wisp; drifters wander;
- *  all of them bounce softly off the arena walls. */
-export function updateMote(mote, player, dt) {
-  mote.born += dt;
-  mote.rot += mote.spin * dt;
-  mote.wobble += dt;
+export function updateMote(mote, wisp, dt) {
+  mote.age += dt;
   if (mote.kind === 'chaser') {
-    const dx = player.x - mote.x;
-    const dy = player.y - mote.y;
-    const dist = Math.hypot(dx, dy) || 1;
-    const steer = 90 * dt; // turn rate, px/s^2 toward the wisp
-    mote.vx += (dx / dist) * steer;
-    mote.vy += (dy / dist) * steer;
-    const speed = Math.hypot(mote.vx, mote.vy);
-    const cap = mote.speed * 1.35;
-    if (speed > cap) {
-      mote.vx = (mote.vx / speed) * cap;
-      mote.vy = (mote.vy / speed) * cap;
-    }
-  } else {
-    // Drifters wander: a slow sine wobble keeps their paths readable.
-    const wob = Math.sin(mote.wobble * 1.7) * 22 * dt;
-    mote.vx += wob * 0.4;
-    mote.vy += wob * 0.2;
+    const dx = wisp.x - mote.x;
+    const dy = wisp.y - mote.y;
+    const distance = Math.hypot(dx, dy) || 1;
+    const want = Math.atan2(dy, dx);
+    let diff = want - mote.angle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const turn = Math.max(-MOTE.chaserTurnRate * dt, Math.min(MOTE.chaserTurnRate * dt, diff));
+    mote.angle += turn;
+    mote.vx = Math.cos(mote.angle) * mote.speed;
+    mote.vy = Math.sin(mote.angle) * mote.speed;
+  } else if (mote.kind === 'drifter' || mote.kind === 'splitter') {
+    const wobble = Math.sin(mote.age * mote.wobbleSpeed + mote.wobblePhase);
+    const px = -Math.sin(mote.angle);
+    const py = Math.cos(mote.angle);
+    mote.vx = Math.cos(mote.angle) * mote.speed + px * wobble * MOTE.wobbleAmplitude;
+    mote.vy = Math.sin(mote.angle) * mote.speed + py * wobble * MOTE.wobbleAmplitude;
   }
   mote.x += mote.vx * dt;
   mote.y += mote.vy * dt;
-  if (mote.x < mote.radius) { mote.x = mote.radius; mote.vx = Math.abs(mote.vx); }
-  if (mote.x > ARENA_W - mote.radius) { mote.x = ARENA_W - mote.radius; mote.vx = -Math.abs(mote.vx); }
-  if (mote.y < mote.radius) { mote.y = mote.radius; mote.vy = Math.abs(mote.vy); }
-  if (mote.y > ARENA_H - mote.radius) { mote.y = ARENA_H - mote.radius; mote.vy = -Math.abs(mote.vy); }
+  const margin = 60;
+  if (mote.x < -margin) mote.x = ARENA_WIDTH + margin - 4;
+  if (mote.x > ARENA_WIDTH + margin) mote.x = -margin + 4;
+  if (mote.y < -margin) mote.y = ARENA_HEIGHT + margin - 4;
+  if (mote.y > ARENA_HEIGHT + margin) mote.y = -margin + 4;
 }
 
-/** Drift a shard one step; shards bounce gently inside the arena. */
-export function updateShard(shard, dt) {
+export function createShard(rng, wisp) {
+  let point = randomPointInArena(rng, ARENA_WIDTH, ARENA_HEIGHT, 48);
+  let guard = 0;
+  while (Math.hypot(point.x - wisp.x, point.y - wisp.y) < 120 && guard < 12) {
+    point = randomPointInArena(rng, ARENA_WIDTH, ARENA_HEIGHT, 48);
+    guard += 1;
+  }
+  return {
+    x: point.x,
+    y: point.y,
+    radius: SHARD.radius,
+    phase: rng() * Math.PI * 2,
+    spin: range(rng, 0.8, 1.6),
+    age: 0,
+    collected: false,
+  };
+}
+
+export function updateShard(shard, wisp, dt) {
   shard.age += dt;
-  shard.x += shard.vx * dt;
-  shard.y += shard.vy * dt;
-  if (shard.x < shard.radius || shard.x > ARENA_W - shard.radius) shard.vx *= -1;
-  if (shard.y < shard.radius || shard.y > ARENA_H - shard.radius) shard.vy *= -1;
-  shard.x = Math.min(Math.max(shard.x, shard.radius), ARENA_W - shard.radius);
-  shard.y = Math.min(Math.max(shard.y, shard.radius), ARENA_H - shard.radius);
+  const dx = wisp.x - shard.x;
+  const dy = wisp.y - shard.y;
+  const distance = Math.hypot(dx, dy);
+  if (distance < SHARD.magnetRadius && distance > 1) {
+    const pull = SHARD.magnetPull * (1 - distance / SHARD.magnetRadius);
+    shard.x += (dx / distance) * pull * dt;
+    shard.y += (dy / distance) * pull * dt;
+  }
 }
 
-/** Advance particles one step; returns false once a particle has died. */
-export function updateParticle(particle, dt) {
-  particle.life -= dt;
-  particle.x += particle.vx * dt;
-  particle.y += particle.vy * dt;
-  particle.vx *= Math.max(0, 1 - 3 * dt);
-  particle.vy *= Math.max(0, 1 - 3 * dt);
-  return particle.life > 0;
+export function createParticle(x, y, vx, vy, life, size, color) {
+  return { x, y, vx, vy, life, maxLife: life, size, color };
 }
 
-/** True when two circles touch. */
-export function circlesTouch(a, b) {
+export function burstParticles(list, x, y, count, rng, colors, speed) {
+  for (let i = 0; i < count; i += 1) {
+    const angle = randomAngle(rng);
+    const power = range(rng, 0.3, 1) * (speed || 220);
+    const life = range(rng, PARTICLES.sparkLifeMin, PARTICLES.sparkLifeMax);
+    list.push(
+      createParticle(
+        x,
+        y,
+        Math.cos(angle) * power,
+        Math.sin(angle) * power,
+        life,
+        range(rng, 2, 4.5),
+        colors[Math.floor(rng() * colors.length) % colors.length],
+      ),
+    );
+  }
+  while (list.length > PARTICLES.maxParticles) list.shift();
+}
+
+export function updateParticles(list, dt) {
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const p = list[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      list.splice(i, 1);
+      continue;
+    }
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vx *= 1 - 2.2 * dt;
+    p.vy *= 1 - 2.2 * dt;
+  }
+}
+
+export function updateWispTrail(wisp) {
+  wisp.trail.unshift({ x: wisp.x, y: wisp.y, life: 0.35 });
+  if (wisp.trail.length > DASH.trailLength) wisp.trail.pop();
+  for (const dot of wisp.trail) dot.life -= 0.016;
+  wisp.trail = wisp.trail.filter((dot) => dot.life > 0);
+}
+
+export function distanceBetween(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+export function circlesOverlap(a, b) {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
   const reach = a.radius + b.radius;
   return dx * dx + dy * dy < reach * reach;
+}
+
+export function clampWispToArena(wisp) {
+  const r = wisp.radius;
+  if (wisp.x < r) {
+    wisp.x = r;
+    wisp.vx = Math.max(0, wisp.vx);
+  }
+  if (wisp.x > ARENA_WIDTH - r) {
+    wisp.x = ARENA_WIDTH - r;
+    wisp.vx = Math.min(0, wisp.vx);
+  }
+  if (wisp.y < r) {
+    wisp.y = r;
+    wisp.vy = Math.max(0, wisp.vy);
+  }
+  if (wisp.y > ARENA_HEIGHT - r) {
+    wisp.y = ARENA_HEIGHT - r;
+    wisp.vy = Math.min(0, wisp.vy);
+  }
+}
+
+export function knockWispAway(wisp, fromX, fromY) {
+  const dx = wisp.x - fromX;
+  const dy = wisp.y - fromY;
+  const distance = Math.hypot(dx, dy) || 1;
+  wisp.vx = (dx / distance) * LIVES.knockbackSpeed;
+  wisp.vy = (dy / distance) * LIVES.knockbackSpeed;
+  wisp.invulnerableLeft = LIVES.invulnerableSeconds;
 }
